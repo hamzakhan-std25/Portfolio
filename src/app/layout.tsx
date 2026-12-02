@@ -3,7 +3,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import ClientProviders from "@/components/ClientProviders";
 import { profile } from "@/data";
-
+import { PostHogProvider } from './providers'
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
   variable: "--font-geist-sans",
@@ -43,7 +43,11 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <ClientProviders>{children}</ClientProviders>
+        <PostHogProvider>
+          <ClientProviders>
+            {children}
+          </ClientProviders>
+        </PostHogProvider>
       </body>
     </html>
   );

@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState, useCallback } from "react";
 import { motion, useInView } from "framer-motion";
+import posthog from "posthog-js";
 import { skillGroups } from "@/data";
 import { CollapsibleSection } from "@/components/ui/collapsibleSection";
 
@@ -10,11 +11,24 @@ const DESKTOP_COLLAPSED_HEIGHT = 560;
 const techColors = ["#61DAFB", "#68A063", "#A855F7", "#F59E0B", "#22D3EE", "#F472B6"];
 const techBackgrounds = ["#0a1628", "#0d1a0d", "#120e1f", "#1f1605", "#071620", "#24101d"];
 
-// 1. Updated the engine mapper to capture the dynamic icon from group.items
+// Analytics Tracking Helpers
+const trackCategoryFilter = (category: string) => {
+  posthog.capture("tech_category_filtered", {
+    selected_category: category,
+  });
+};
+
+const trackTechCardHover = (techName: string, category: string) => {
+  posthog.capture("tech_card_interacted", {
+    tech_name: techName,
+    category,
+  });
+};
+
 const TECH_STACK = skillGroups.flatMap((group, groupIndex) =>
   group.items.map((item) => ({
     name: item.name,
-    icon: item.icon, // Keeps reference to the Lucide icon component
+    icon: item.icon,
     color: techColors[groupIndex % techColors.length],
     bg: techBackgrounds[groupIndex % techBackgrounds.length],
     category: group.label,
@@ -29,6 +43,7 @@ function TechCard({ tech, index, isInView }: {
   const cardRef = useRef<HTMLDivElement>(null);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [hovered, setHovered] = useState(false);
+  const hasTrackedHover = useRef(false);
 
   const handleMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const card = cardRef.current;
@@ -39,12 +54,19 @@ function TechCard({ tech, index, isInView }: {
     setTilt({ x: y * -10, y: x * 10 });
   }, []);
 
+  const handleMouseEnter = () => {
+    setHovered(true);
+    if (!hasTrackedHover.current) {
+      hasTrackedHover.current = true;
+      trackTechCardHover(tech.name, tech.category);
+    }
+  };
+
   const handleLeave = useCallback(() => {
     setTilt({ x: 0, y: 0 });
     setHovered(false);
   }, []);
 
-  // 2. Destructure the icon property into a Capitalized variable so JSX recognizes it as a React Component
   const IconComponent = tech.icon;
 
   return (
@@ -57,21 +79,19 @@ function TechCard({ tech, index, isInView }: {
       <div
         ref={cardRef}
         onMouseMove={handleMove}
-        onMouseEnter={() => setHovered(true)}
+        onMouseEnter={handleMouseEnter}
         onMouseLeave={handleLeave}
         style={{
           transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
           transition: hovered ? "transform 0.05s linear" : "transform 0.4s ease",
         }}
-        className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm"
+        className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm cursor-pointer"
       >
         <div
           className="absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100"
           style={{ border: `1px solid ${tech.color}40` }}
         />
         <div className="relative z-10 flex flex-col items-center text-center">
-          
-          {/* 3. Replaced text-slice layout with the dynamic Lucide Icon wrapper */}
           <div
             className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
             style={{ background: tech.bg, color: tech.color, border: `1px solid ${tech.color}30` }}
@@ -98,6 +118,11 @@ export default function Technologies() {
   const categories = ["All", ...skillGroups.map((group) => group.label)];
   const filteredTech = filter === "All" ? TECH_STACK : TECH_STACK.filter((t) => t.category === filter);
 
+  const handleFilterClick = (cat: string) => {
+    setFilter(cat);
+    trackCategoryFilter(cat);
+  };
+
   return (
     <section
       id="technologies"
@@ -105,8 +130,7 @@ export default function Technologies() {
       className="relative overflow-hidden bg-black mt-16 lg:mt-0"
     >
       <div className="mx-auto max-w-7xl px-6 lg:px-16">
-
-        {/* Heading — centered */}
+        {/* Heading */}
         <div className="text-center mb-12">
           <motion.p
             initial={{ opacity: 0, y: 10 }}
@@ -149,7 +173,7 @@ export default function Technologies() {
           {categories.map((cat) => (
             <button
               key={cat}
-              onClick={() => setFilter(cat)}
+              onClick={() => handleFilterClick(cat)}
               className={`rounded-full px-4 py-2 text-xs font-semibold tracking-wide transition-all duration-200 ${
                 filter === cat
                   ? "bg-violet-600 text-white"

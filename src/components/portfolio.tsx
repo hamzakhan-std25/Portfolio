@@ -9,8 +9,8 @@ import {
   ExternalLink,
   X,
 } from "lucide-react";
-
 import { motion, useInView } from "framer-motion";
+import posthog from "posthog-js";
 import { projects } from "@/data";
 
 const projectGradients = [
@@ -19,39 +19,97 @@ const projectGradients = [
   "from-emerald-500 to-teal-600",
 ];
 
-const Portfolio = () => {
-  const ref = useRef(null);
-  const isInView = useInView(ref, { once: true, amount: 0.2 });
+// Analytics Tracking Helpers
+const trackProjectCardClick = (projectTitle: string, stack: readonly string[]) => {
+  posthog.capture("project_card_clicked", {
+    project_title: projectTitle,
+    tech_stack: stack,
+  });
+};
 
-  const [selectedProject, setSelectedProject] = useState<(typeof projects)[number] | null>(null);
+const trackProjectLinkClick = (
+  projectTitle: string,
+  linkType: "live_demo" | "source_code" | "details_modal",
+  targetUrl?: string
+) => {
+  posthog.capture("project_link_clicked", {
+    project_title: projectTitle,
+    link_type: linkType,
+    target_url: targetUrl || "modal",
+  });
+};
+
+const Portfolio = () => {
+  const ref = useRef<HTMLDivElement>(null);
+  const modalScrollRef = useRef<HTMLDivElement>(null);
+  const trackedDepthsRef = useRef<Set<number>>(new Set());
+
+  const [selectedProject, setSelectedProject] = useState<
+    (typeof projects)[number] | null
+  >(null);
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
-  const [loadedThumbnails, setLoadedThumbnails] = useState<Record<string, boolean>>({});
+  const [loadedThumbnails, setLoadedThumbnails] = useState<
+    Record<string, boolean>
+  >({});
   const [loadedMediaSrc, setLoadedMediaSrc] = useState<string | null>(null);
 
   const activeMedia = selectedProject?.media[activeMediaIndex];
 
+  // Reset Modal Scroll Depth Tracker on Modal Open
   useEffect(() => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      trackedDepthsRef.current.clear();
+      return;
+    }
 
+    // Modal Keyboard Navigation
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSelectedProject(null);
       } else if (event.key === "ArrowLeft") {
         setActiveMediaIndex((current) =>
-          current === 0 ? selectedProject.media.length - 1 : current - 1,
+          current === 0 ? selectedProject.media.length - 1 : current - 1
         );
       } else if (event.key === "ArrowRight") {
-        setActiveMediaIndex((current) => (current + 1) % selectedProject.media.length);
+        setActiveMediaIndex(
+          (current) => (current + 1) % selectedProject.media.length
+        );
       }
     };
 
     document.addEventListener("keydown", handleKeyDown);
     document.body.style.overflow = "hidden";
+
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = "";
     };
   }, [selectedProject]);
+
+  // Track Modal Scroll Depth (25%, 50%, 75%, 100%)
+  const handleModalScroll = () => {
+    if (!modalScrollRef.current || !selectedProject) return;
+
+    const { scrollTop, scrollHeight, clientHeight } = modalScrollRef.current;
+    const totalScrollable = scrollHeight - clientHeight;
+    if (totalScrollable <= 0) return;
+
+    const scrollPercentage = Math.round((scrollTop / totalScrollable) * 100);
+    const thresholds = [25, 50, 75, 100];
+
+    thresholds.forEach((threshold) => {
+      if (
+        scrollPercentage >= threshold &&
+        !trackedDepthsRef.current.has(threshold)
+      ) {
+        trackedDepthsRef.current.add(threshold);
+        posthog.capture("case_study_scroll_depth", {
+          project_title: selectedProject.title,
+          depth_percentage: threshold,
+        });
+      }
+    });
+  };
 
   useEffect(() => {
     setLoadedMediaSrc(null);
@@ -60,6 +118,7 @@ const Portfolio = () => {
   const openProject = (project: (typeof projects)[number]) => {
     setActiveMediaIndex(0);
     setSelectedProject(project);
+    trackProjectLinkClick(project.title, "details_modal");
   };
 
   return (
@@ -72,15 +131,10 @@ const Portfolio = () => {
 
       <div ref={ref} className="relative z-10 mx-auto w-[90%] max-w-7xl">
         {/* Heading */}
-        <motion.div
-          initial={{ opacity: 0, y: 40 }}
-          animate={isInView ? { opacity: 1, y: 0 } : {}}
-          transition={{ duration: 0.7 }}
-          className="mb-20 text-center"
-        >
+        <motion.div className="mb-20 text-center">
           <h2 className="mt-4 text-4xl font-black tracking-tight text-white md:text-6xl">
             A Glimpse Into My
- <span className="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">
               {" "}
               Recent Projects
             </span>
@@ -100,10 +154,8 @@ const Portfolio = () => {
             return (
               <motion.div
                 key={project.title}
-                initial={{ opacity: 0, y: 60 }}
-                animate={isInView ? { opacity: 1, y: 0 } : {}}
-                transition={{ delay: index * 0.12, duration: 0.6 }}
-                  className="group relative overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] p-7 backdrop-blur-xl transition-all duration-500 hover:-translate-y-2 hover:border-cyan-400/40"
+                onClick={() => trackProjectCardClick(project.title, project.stack)}
+                className="group relative overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] p-7 backdrop-blur-xl transition-all duration-500 hover:-translate-y-2 hover:border-cyan-400/40 cursor-pointer"
               >
                 {/* Hover Glow */}
                 <div
@@ -120,8 +172,15 @@ const Portfolio = () => {
                       alt={project.thumbnail.alt}
                       fill
                       sizes="(min-width: 1024px) 30vw, (min-width: 768px) 45vw, 90vw"
-                      className={`object-cover transition-opacity duration-300 ${loadedThumbnails[project.id] ? "opacity-100" : "opacity-0"}`}
-                      onLoad={() => setLoadedThumbnails((current) => ({ ...current, [project.id]: true }))}
+                      className={`object-cover transition-opacity duration-300 ${
+                        loadedThumbnails[project.id] ? "opacity-100" : "opacity-0"
+                      }`}
+                      onLoad={() =>
+                        setLoadedThumbnails((current) => ({
+                          ...current,
+                          [project.id]: true,
+                        }))
+                      }
                     />
                   </div>
 
@@ -153,6 +212,14 @@ const Portfolio = () => {
                         href={project.githubUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          trackProjectLinkClick(
+                            project.title,
+                            "source_code",
+                            project.githubUrl
+                          );
+                        }}
                         className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white transition-all hover:border-cyan-400 hover:bg-cyan-500/10"
                       >
                         <Github className="h-4 w-4" />
@@ -164,13 +231,25 @@ const Portfolio = () => {
                       href={project.demoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        trackProjectLinkClick(
+                          project.title,
+                          "live_demo",
+                          project.demoUrl
+                        );
+                      }}
                       className={`flex items-center shrink-0 gap-2 rounded-xl bg-gradient-to-r px-4 py-2 text-sm font-medium text-white shadow-lg transition-all hover:scale-105 ${gradient}`}
                     >
                       <ExternalLink className="h-4 w-4 " />
                       Live Demo
                     </a>
+
                     <button
-                      onClick={() => openProject(project)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openProject(project);
+                      }}
                       className="rounded-xl border border-white/10 px-4 py-2 text-sm text-neutral-300 transition-colors hover:bg-white/10 hover:text-white"
                     >
                       Details
@@ -194,7 +273,11 @@ const Portfolio = () => {
             if (event.target === event.currentTarget) setSelectedProject(null);
           }}
         >
-          <div className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0b0b0b] p-6 shadow-2xl backdrop-blur-xl md:p-8">
+          <div
+            ref={modalScrollRef}
+            onScroll={handleModalScroll}
+            className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0b0b0b] p-6 shadow-2xl backdrop-blur-xl md:p-8"
+          >
             <div className="relative z-10">
               <button
                 type="button"
@@ -204,7 +287,12 @@ const Portfolio = () => {
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
-              <h2 id="project-modal-title" className="pr-10 text-2xl font-bold text-white">{selectedProject.title}</h2>
+              <h2
+                id="project-modal-title"
+                className="pr-10 text-2xl font-bold text-white"
+              >
+                {selectedProject.title}
+              </h2>
               {activeMedia && (
                 <div className="mt-6">
                   <div className="relative aspect-video overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
@@ -227,7 +315,11 @@ const Portfolio = () => {
                         alt={activeMedia.alt}
                         fill
                         sizes="(min-width: 768px) 720px, 90vw"
-                        className={`object-cover transition-opacity duration-300 ${loadedMediaSrc === activeMedia.src ? "opacity-100" : "opacity-0"}`}
+                        className={`object-cover transition-opacity duration-300 ${
+                          loadedMediaSrc === activeMedia.src
+                            ? "opacity-100"
+                            : "opacity-0"
+                        }`}
                         onLoad={() => setLoadedMediaSrc(activeMedia.src)}
                       />
                     )}
@@ -236,7 +328,13 @@ const Portfolio = () => {
                         <button
                           type="button"
                           aria-label="Previous project media"
-                          onClick={() => setActiveMediaIndex((current) => current === 0 ? selectedProject.media.length - 1 : current - 1)}
+                          onClick={() =>
+                            setActiveMediaIndex((current) =>
+                              current === 0
+                                ? selectedProject.media.length - 1
+                                : current - 1
+                            )
+                          }
                           className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full border border-white/20 bg-black/60 p-2 text-white transition-colors hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-cyan-400"
                         >
                           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
@@ -244,7 +342,12 @@ const Portfolio = () => {
                         <button
                           type="button"
                           aria-label="Next project media"
-                          onClick={() => setActiveMediaIndex((current) => (current + 1) % selectedProject.media.length)}
+                          onClick={() =>
+                            setActiveMediaIndex(
+                              (current) =>
+                                (current + 1) % selectedProject.media.length
+                            )
+                          }
                           className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full border border-white/20 bg-black/60 p-2 text-white transition-colors hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-cyan-400"
                         >
                           <ChevronRight className="h-5 w-5" aria-hidden="true" />
@@ -260,48 +363,86 @@ const Portfolio = () => {
                         aria-label={`View media ${index + 1}`}
                         aria-pressed={index === activeMediaIndex}
                         onClick={() => setActiveMediaIndex(index)}
-                        className={`relative aspect-video overflow-hidden rounded-lg border-2 focus:outline-none focus:ring-2 focus:ring-cyan-400 ${index === activeMediaIndex ? "border-cyan-400" : "border-white/10"}`}
+                        className={`relative aspect-video overflow-hidden rounded-lg border-2 focus:outline-none focus:ring-2 focus:ring-cyan-400 ${
+                          index === activeMediaIndex
+                            ? "border-cyan-400"
+                            : "border-white/10"
+                        }`}
                       >
                         {media.type === "video" ? (
-                          <video src={media.src} poster={media.poster} muted className="h-full w-full object-cover" aria-hidden="true" />
+                          <video
+                            src={media.src}
+                            poster={media.poster}
+                            muted
+                            className="h-full w-full object-cover"
+                            aria-hidden="true"
+                          />
                         ) : (
-                          <Image src={media.src} alt="" fill sizes="120px" className="object-cover" />
+                          <Image
+                            src={media.src}
+                            alt=""
+                            fill
+                            sizes="120px"
+                            className="object-cover"
+                          />
                         )}
                       </button>
                     ))}
                   </div>
                 </div>
               )}
-              <p className="mt-4 text-sm text-neutral-300">{selectedProject.overview}</p>
+              <p className="mt-4 text-sm text-neutral-300">
+                {selectedProject.overview}
+              </p>
               <div className="mt-6 grid gap-5 text-left md:grid-cols-2">
                 <div>
                   <h3 className="font-semibold text-cyan-300">Challenge</h3>
-                  <p className="mt-2 text-sm text-neutral-400">{selectedProject.challenge}</p>
+                  <p className="mt-2 text-sm text-neutral-400">
+                    {selectedProject.challenge}
+                  </p>
                 </div>
                 <div>
                   <h3 className="font-semibold text-cyan-300">Solution</h3>
-                  <p className="mt-2 text-sm text-neutral-400">{selectedProject.solution}</p>
+                  <p className="mt-2 text-sm text-neutral-400">
+                    {selectedProject.solution}
+                  </p>
                 </div>
               </div>
-              <h3 className="mt-6 text-left font-semibold text-cyan-300">Highlights</h3>
+              <h3 className="mt-6 text-left font-semibold text-cyan-300">
+                Highlights
+              </h3>
               <ul className="mt-2 list-disc space-y-2 pl-5 text-left text-sm text-neutral-400">
-                {selectedProject.highlights.map((highlight) => <li key={highlight}>{highlight}</li>)}
+                {selectedProject.highlights.map((highlight) => (
+                  <li key={highlight}>{highlight}</li>
+                ))}
               </ul>
               {selectedProject.metrics.length > 0 && (
                 <div className="mt-6 grid gap-3 text-left sm:grid-cols-3">
                   {selectedProject.metrics.map((metric) => (
-                    <div key={metric.label} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                      <p className="text-xl font-bold text-white">{metric.value}</p>
+                    <div
+                      key={metric.label}
+                      className="rounded-xl border border-white/10 bg-white/[0.03] p-3"
+                    >
+                      <p className="text-xl font-bold text-white">
+                        {metric.value}
+                      </p>
                       <p className="text-xs text-cyan-300">{metric.label}</p>
-                      <p className="mt-1 text-xs text-neutral-500">{metric.description}</p>
+                      <p className="mt-1 text-xs text-neutral-500">
+                        {metric.description}
+                      </p>
                     </div>
                   ))}
                 </div>
               )}
-              <h3 className="mt-6 text-left font-semibold text-cyan-300">Architecture</h3>
+              <h3 className="mt-6 text-left font-semibold text-cyan-300">
+                Architecture
+              </h3>
               <ul className="mt-2 space-y-2 text-left text-sm text-neutral-400">
                 {selectedProject.architecture.map((node) => (
-                  <li key={node.id}><span className="text-white">{node.label}:</span> {node.description}</li>
+                  <li key={node.id}>
+                    <span className="text-white">{node.label}:</span>{" "}
+                    {node.description}
+                  </li>
                 ))}
               </ul>
               <div className="mt-6 flex justify-center gap-3">

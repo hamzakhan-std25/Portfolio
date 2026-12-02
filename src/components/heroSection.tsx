@@ -4,8 +4,31 @@ import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { OrbSlot } from "@/components/SplineScrollOrb";
 import { heroStats, profile } from "@/data";
+import posthog from "posthog-js";
 
 const roles = profile.roles;
+
+// Analytics Tracking Helpers
+const trackHeroCTA = (
+  ctaType: "view_work" | "download_resume"
+) => {
+  if (ctaType === "download_resume") {
+    posthog.capture("resume_downloaded", {
+      file_name: "Hamza_Khan_Resume.pdf",
+      location: "hero_section",
+    });
+  } else {
+    posthog.capture("hero_cta_clicked", {
+      target_section: "#portfolio",
+    });
+  }
+};
+
+const trackBadgeClick = (badgeLabel: string) => {
+  posthog.capture("hero_tech_badge_clicked", {
+    badge_label: badgeLabel,
+  });
+};
 
 function RoleCycler() {
   const roleRef = useRef<HTMLSpanElement>(null);
@@ -124,7 +147,8 @@ function FloatingBadge({
       initial={{ opacity: 0, scale: 0.7 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ delay, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className={`absolute ${x} ${y} flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-sm text-xs text-white font-medium shadow-xl`}
+      onClick={() => trackBadgeClick(label)}
+      className={`absolute ${x} ${y} flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-sm text-xs text-white font-medium shadow-xl cursor-pointer hover:border-cyan-400/40 transition-colors`}
     >
       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
       {label}
@@ -203,6 +227,7 @@ export default function HeroSection() {
           >
             <a
               href="#portfolio"
+              onClick={() => trackHeroCTA("view_work")}
               className="group flex items-center gap-2 px-6 py-3 rounded-full bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold tracking-wide transition-all duration-200 hover:scale-[1.02] active:scale-95 shadow-lg shadow-cyan-900/40"
             >
               View My Work
@@ -225,6 +250,7 @@ export default function HeroSection() {
             <a
               href={profile.resumeUrl}
               download
+              onClick={() => trackHeroCTA("download_resume")}
               className="flex items-center gap-2 px-6 py-3 rounded-full border border-white/10 bg-white/[0.04] text-white text-sm font-semibold tracking-wide hover:bg-white/[0.08] hover:border-white/20 transition-all duration-200"
             >
               Download Resume

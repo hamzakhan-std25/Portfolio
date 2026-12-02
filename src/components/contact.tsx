@@ -1,4 +1,5 @@
 "use client";
+
 import React, { useRef, useState } from "react";
 import SyncLoader from "react-spinners/SyncLoader";
 import { motion, useMotionTemplate, useMotionValue } from "framer-motion";
@@ -7,6 +8,7 @@ import { useForm } from "react-hook-form";
 import emailjs from "@emailjs/browser";
 import toast from "react-hot-toast";
 import { Github, Mail, MapPin } from "lucide-react";
+import posthog from "posthog-js";
 import { contactContent, profile } from "@/data";
 import { Label } from "./ui/label";
 import { Input } from "./ui/input";
@@ -17,12 +19,35 @@ type FormData = {
   fromEmail: string;
   message: string;
 };
+
 const SERVICE_ID = process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID;
 const TEMPLATE_ID = process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID;
 const PUBLIC_KEY = process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY;
+
 if (!SERVICE_ID || !TEMPLATE_ID || !PUBLIC_KEY) {
   throw new Error("Missing EmailJS environment variables");
 }
+
+// Analytics Tracking Helpers
+const trackContactIntent = (
+  method: "form_submit" | "email_click" | "email_copy",
+  extraProps?: Record<string, string>
+) => {
+  posthog.capture("contact_intent", {
+    method,
+    location: "contact_section",
+    ...extraProps,
+  });
+};
+
+const trackOutboundProfileClick = (platform: "github", targetUrl: string) => {
+  posthog.capture("outbound_profile_clicked", {
+    platform,
+    target_url: targetUrl,
+    location: "contact_section",
+  });
+};
+
 const Contact = () => {
   const radius = 100;
   const mouseX = useMotionValue(0);
@@ -53,7 +78,7 @@ const Contact = () => {
     reset,
   } = useForm<FormData>();
 
-  const onSubmit = () => {
+  const onSubmit = (data: FormData) => {
     if (form.current) {
       setSending(true);
       emailjs
@@ -62,6 +87,11 @@ const Contact = () => {
         })
         .then(
           () => {
+            // Track successful form submission
+            trackContactIntent("form_submit", {
+              sender_email: data.fromEmail,
+            });
+
             toast.success("Message sent successfully!");
             reset();
             setSending(false);
@@ -70,9 +100,16 @@ const Contact = () => {
             console.log("FAILED...", error.text);
             setSending(false);
             toast.error("Failed to send message, try again later");
-          },
+          }
         );
     }
+  };
+
+  const handleEmailCopy = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    // If holding modifier keys or right clicking, let default mailto proceed
+    if (e.metaKey || e.ctrlKey) return;
+    
+    trackContactIntent("email_click", { target_email: profile.email });
   };
 
   return (
@@ -108,7 +145,8 @@ const Contact = () => {
 
             <div className="mt-8 space-y-4 text-left">
               <a
-                href={`mailto:${profile.email}`}
+                href={`mailto:${profile.email}?subject=General%20Inquiry&body=Hello%20Hamza,%0A%0AI%20would%20like%20to%20get%20in%20touch%20with%20you.%0A%0A[Your%20message%20here]%0A%0ABest%20regards,%0A[Your%20Name]`}
+                onClick={handleEmailCopy}
                 className="flex items-center gap-3 text-neutral-300 transition-colors hover:text-cyan-300"
               >
                 <Mail className="h-5 w-5 text-cyan-400" aria-hidden="true" />
@@ -118,6 +156,9 @@ const Contact = () => {
                 href={profile.github}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() =>
+                  trackOutboundProfileClick("github", profile.github)
+                }
                 className="flex items-center gap-3 text-neutral-300 transition-colors hover:text-cyan-300"
               >
                 <Github className="h-5 w-5 text-cyan-400" aria-hidden="true" />
